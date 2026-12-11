@@ -19,6 +19,7 @@
   #ui button:focus-visible i { outline: 2px solid #B23A3A; outline-offset: 3px; }
   #ui button:disabled { opacity: 0.35; cursor: default; }
   #ui button:disabled i { border-color: #111; color: #111; }
+  #ton .aus { display: none; } #ton.stumm .an { display: none; } #ton.stumm .aus { display: inline; }
   @media (prefers-reduced-motion: reduce) { #ui button { transition: none; } }
 </style>
 <script type="importmap">
@@ -29,7 +30,7 @@
 </script>
 </head>
 <body>
-<div id="ui"><button id="neu" type="button" aria-label="Neu stapeln" title="Neu stapeln"><i><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M7 13V1.5M2.5 6L7 1.5 11.5 6"/></svg></i></button><button id="reset" type="button" aria-label="Zurücksetzen" title="Zurücksetzen"><i><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2.2 7a4.8 4.8 0 1 0 1.6-3.6"/><path d="M1.8 1.2v2.9h2.9"/></svg></i></button></div>
+<div id="ui"><button id="neu" type="button" aria-label="Neu stapeln" title="Neu stapeln"><i><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M7 13V1.5M2.5 6L7 1.5 11.5 6"/></svg></i></button><button id="reset" type="button" aria-label="Zurücksetzen" title="Zurücksetzen"><i><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2.2 7a4.8 4.8 0 1 0 1.6-3.6"/><path d="M1.8 1.2v2.9h2.9"/></svg></i></button><button id="ton" type="button" aria-label="Ton" title="Ton an/aus" aria-pressed="true"><i><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M1.5 5h2.3l3.2-2.7v9.4L3.8 9H1.5z"/><g class="an"><path d="M9.3 5a2.8 2.8 0 0 1 0 4"/><path d="M11 3.3a5.2 5.2 0 0 1 0 7.4"/></g><g class="aus"><path d="M9.3 5.2l3.4 3.6M12.7 5.2L9.3 8.8"/></g></svg></i></button></div>
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -250,12 +251,14 @@ function soundUnlock() {
   SND.ctx = ctx; return SND.ready;
 }
 function hit(when, k, gain) {
+  if (muted) return;
   const ctx = SND.ctx, s = ctx.createBufferSource(), g = ctx.createGain();
   s.buffer = SND.buf; s.playbackRate.value = 2 ** ((Math.random() * 1.4 - 0.7) / 12); g.gain.value = gain;
   s.connect(g); g.connect(SND.out);
   s.start(when, SND.starts[k], 0.36);
 }
 async function playLanding(jobs, t0) {
+  if (muted) return;
   if (!(await soundUnlock())) return;
   if (SND.ctx.state !== 'running') { try { await SND.ctx.resume(); } catch (e) { return; } }
   const now = SND.ctx.currentTime - (SND.ctx.outputLatency || 0) + 0.016, el = (performance.now() - t0) / 1000;   // Ton kommt sonst um die Ausgabe-Verzögerung zu spät
@@ -309,7 +312,7 @@ function jump(targets) {
 }
 // Tippen: Klang schon beim Herunterdrücken, nicht erst beim Loslassen (click kommt bis zu 100 ms später)
 function tapSound(e) {
-  if (e.currentTarget.disabled) return;
+  if (e.currentTarget.disabled || muted) return;
   soundUnlock();
   if (!SND.buf) return;
   const t = SND.ctx.currentTime;
@@ -356,6 +359,18 @@ function press(fn) {
   };
 }
 for (const [b, fn] of [[btn, onThrow], [resetBtn, onReset]]) { b.addEventListener('pointerdown', press(fn)); b.addEventListener('click', press(fn)); }
+
+// Ton an/aus: dritter Knopf, Einstellung bleibt im Browser gespeichert
+const tonBtn = document.getElementById('ton');
+let muted = false;
+try { muted = localStorage.getItem('cubes-ton') === 'aus'; } catch (e) {}
+const showTon = () => { tonBtn.classList.toggle('stumm', muted); tonBtn.setAttribute('aria-pressed', String(!muted)); tonBtn.title = muted ? 'Ton an' : 'Ton aus'; };
+showTon();
+tonBtn.addEventListener('click', () => {
+  muted = !muted; showTon();
+  try { localStorage.setItem('cubes-ton', muted ? 'aus' : 'an'); } catch (e) {}
+  if (!muted) soundUnlock();
+});
 
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();

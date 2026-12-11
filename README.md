@@ -12,7 +12,7 @@ Darstellung: Grund RGB 230, weiße Würfel, feine überstehende Kanten, harte Sc
 
 Dateien:
 
-- `index.html`: Szene, Animation, Bedienung
+- `index.html`: Szene, Animation, Bedienung (Würfeln, Zurücksetzen, Ton an/aus)
 - `planner.js`: Bahnplaner (Kollisionsprüfung gedrehter Würfel, schrittweise Suche)
 - `klack.mp3`: Einzelschläge Pappe auf Pappe
 - `tools/build_klack.py`: baut `klack.mp3` aus den Freesound-Aufnahmen
