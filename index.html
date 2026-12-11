@@ -202,10 +202,73 @@ function launch(key) {
   });
   const landEnd = Math.max(...jobs.map(j => j.land));
   anim = { t0: performance.now(), jobs, landEnd, end: landEnd + WOB, ready: false };
+  playLanding(jobs, anim.t0);
   // Den nächsten Flug schon jetzt planen lassen: die Landeplätze dieses Flugs sind seine Startplätze
   replan(new Map(jobs.map(j => [j.c, j.to])));
   btn.disabled = resetBtn.disabled = true;
   renderer.shadowMap.autoUpdate = true;
+}
+
+// Klang: Pappe auf Pappe (Freesound 487829 und 487831, CC0). Jeder Würfel klackt genau bei seiner Landung,
+// beim ersten Nachfedern leiser noch einmal. Alle Töne werden beim Abwurf auf einmal eingeplant, der Bildaufbau rechnet dafür nichts.
+const SND = { ctx: null, buf: null, starts: [], nS: 5, SLOT: 0.4, data: null, ready: null };
+// Datei schon beim Laden holen und entpacken (ein Offline-Kontext braucht keine Geste), damit der erste Tipp sofort klingt
+const sndFile = fetch(new URL('klack.mp3', location.href)).then(r => { if (!r.ok) throw new Error('klack.mp3 ' + r.status); return r.arrayBuffer(); })
+  .then(data => new Promise((ok, no) => new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 44100).decodeAudioData(data, ok, no)))
+  .then(buf => {
+    const x = buf.getChannelData(0), sr = buf.sampleRate;
+    for (let k = 0; k < SND.nS; k++) {
+      let i = Math.floor(k * SND.SLOT * sr); const end = Math.floor((k + 1) * SND.SLOT * sr);
+      while (i < end && Math.abs(x[i]) < 0.02) i++;
+      SND.starts.push(Math.max(0, i / sr - 0.003));
+    }
+    SND.pre = buf; return buf;
+  })
+  .catch(e => { console.warn('Klang: Datei fehlt', e); return null; });
+function soundUnlock() {
+  if (SND.ready) { if (SND.ctx.state !== 'running') SND.ctx.resume(); return SND.ready; }
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}   // iPhone: auch bei Lautlos-Schalter
+  let ctx;
+  // iPhone: ein stummes <audio> im Klick schaltet die Wiedergabe frei, auch bei Lautlos-Schalter
+  try { const a = new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA='); a.setAttribute('playsinline', ''); a.play().catch(() => {}); } catch (e) {}
+  try {
+    ctx = new (window.AudioContext || window.webkitAudioContext)(); ctx.resume();
+    // ältere iPhones: im Klick sofort einen stummen Puffer abspielen, sonst bleibt der Ton gesperrt
+    const sb = ctx.createBufferSource(); sb.buffer = ctx.createBuffer(1, 1, 22050); sb.connect(ctx.destination); sb.start(0);
+  } catch (e) { console.warn('Klang: kein Audio', e); return SND.ready = Promise.resolve(false); }
+  const iOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (iOS && !navigator.audioSession && ctx.createMediaStreamDestination) {
+    try {
+      const dest = ctx.createMediaStreamDestination(), el = document.createElement('audio');
+      el.setAttribute('playsinline', ''); el.srcObject = dest.stream; el.play().catch(() => {});
+      SND.route = dest;   // im Klick gestartet, damit iOS es zulässt
+    } catch (e) {}
+  }
+  const out = ctx.createGain(); out.gain.value = 0.7; out.connect(SND.route || ctx.destination);
+  Object.assign(SND, { ctx, out, buf: SND.pre || null });   // schon entpackt: sofort spielbereit, noch im selben Tipp
+  SND.ready = sndFile.then(buf => { if (!buf) return false; SND.buf = buf; return true; });
+  SND.ctx = ctx; return SND.ready;
+}
+function hit(when, k, gain) {
+  const ctx = SND.ctx, s = ctx.createBufferSource(), g = ctx.createGain();
+  s.buffer = SND.buf; s.playbackRate.value = 2 ** ((Math.random() * 1.4 - 0.7) / 12); g.gain.value = gain;
+  s.connect(g); g.connect(SND.out);
+  s.start(when, SND.starts[k], 0.36);
+}
+async function playLanding(jobs, t0) {
+  if (!(await soundUnlock())) return;
+  if (SND.ctx.state !== 'running') { try { await SND.ctx.resume(); } catch (e) { return; } }
+  const now = SND.ctx.currentTime - (SND.ctx.outputLatency || 0) + 0.016, el = (performance.now() - t0) / 1000;   // Ton kommt sonst um die Ausgabe-Verzögerung zu spät
+  const ys = jobs.map(j => j.to.y), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const rnd = n => Math.floor(Math.random() * n);
+  for (const j of jobs) {
+    const dt = j.land - el; if (dt < 0) continue;
+    // gleichzeitige Landungen leiser, damit 64 Würfel nicht prasseln; untere Lagen etwas kräftiger
+    const near = jobs.filter(o => Math.abs(o.land - j.land) < 0.03).length;
+    const g = 0.3 / Math.sqrt(near) * (1 - 0.3 * (j.to.y - y0) / (y1 - y0 + 1e-6));
+    hit(now + dt, rnd(SND.nS), g);
+    if (Math.random() < 0.5) hit(now + dt + Math.PI / 24, rnd(SND.nS), g * 0.22);
+  }
 }
 
 const q = new THREE.Quaternion();
@@ -244,6 +307,22 @@ function jump(targets) {
   renderer.shadowMap.needsUpdate = true; dirty = true; replan();
   btn.disabled = false; resetBtn.disabled = isBlock;
 }
+// Tippen: Klang schon beim Herunterdrücken, nicht erst beim Loslassen (click kommt bis zu 100 ms später)
+function tapSound(e) {
+  if (e.currentTarget.disabled) return;
+  soundUnlock();
+  if (!SND.buf) return;
+  const t = SND.ctx.currentTime;
+  hit(t, Math.floor(Math.random() * SND.nS), 0.35);
+}
+// Audio schon bei der ersten Berührung der Seite (z. B. Drehen) vorbereiten, damit der erste Wurf nicht wartet
+addEventListener('pointerdown', () => soundUnlock(), { once: true, capture: true });
+// iPhone zählt erst das Loslassen als Freigabe für Ton: dann gesperrtes Audio sofort entsperren
+for (const ev of ['pointerup', 'touchend', 'click']) addEventListener(ev, () => {
+  if (!SND.ctx || SND.ctx.state === 'running') return;
+  SND.ctx.resume();
+  try { const sb = SND.ctx.createBufferSource(); sb.buffer = SND.ctx.createBuffer(1, 1, 22050); sb.connect(SND.ctx.destination); sb.start(0); } catch (e) {}
+}, { capture: true });
 // Läuft noch das Nachwackeln, wird es beendet und die Würfel stehen sofort gerade
 function settle() {
   if (!anim) return true;
@@ -251,21 +330,32 @@ function settle() {
   for (const j of anim.jobs) { j.c.position.copy(j.to); j.c.quaternion.identity(); }
   anim = null; return true;
 }
-btn.onclick = () => {
+function onThrow() {
   if (!settle()) return;
   throws++;
   const key = nextToBlock ? 'block' : 'free', free = latest.freeTargets;
   isBlock = nextToBlock;
   if (reduced) return jump(isBlock ? block() : free);
   launch(key);
-};
+}
 // Zurücksetzen: die Würfel fliegen zurück in den geschlossenen Block
-resetBtn.onclick = () => {
+function onReset() {
   if (isBlock || !settle()) return;
   isBlock = true; throws = 0;
   if (reduced) return jump(block());
   launch('block');
-};
+}
+
+// Würfeln und Zurücksetzen schon beim Herunterdrücken, Klang im selben Moment; Tastatur (Enter/Leertaste) über click
+function press(fn) {
+  return e => {
+    if (e.type === 'pointerdown' && e.button !== 0) return;
+    if (e.type === 'click' && e.detail !== 0) return;   // Maus/Finger wurde schon beim Herunterdrücken behandelt
+    if (e.currentTarget.disabled) return;
+    tapSound(e); fn();
+  };
+}
+for (const [b, fn] of [[btn, onThrow], [resetBtn, onReset]]) { b.addEventListener('pointerdown', press(fn)); b.addEventListener('click', press(fn)); }
 
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
