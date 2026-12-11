@@ -244,7 +244,7 @@ function soundUnlock() {
       SND.route = dest;   // im Klick gestartet, damit iOS es zulässt
     } catch (e) {}
   }
-  const out = ctx.createGain(); out.gain.value = 0.45; out.connect(SND.route || ctx.destination);   // Gesamtlautstärke 0.45
+  const out = ctx.createGain(); out.gain.value = 0.25; out.connect(SND.route || ctx.destination);   // Gesamtlautstärke 0.25
   Object.assign(SND, { ctx, out, buf: SND.pre || null });   // schon entpackt: sofort spielbereit, noch im selben Tipp
   SND.ready = sndFile.then(buf => { if (!buf) return false; SND.buf = buf; return true; });
   SND.ctx = ctx; return SND.ready;
