@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Testszene Würfel</title>
+<meta name="claude:search" content="Interaktive 3D-Testszene mit 64 Würfeln, anfangs als geschlossener Block, dann unregelmäßig gestapelt, im Skizzenstil. Weiße Körper, feine dunkle überschießende Kanten, harte Schatten auf hellgrauem Grund. Man dreht die Szene mit der Maus; der Knopf wirft die Würfel in die Luft und lässt sie in eine neue Formation fallen.">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body { background: rgb(230, 230, 230); font-family: Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; }
+  canvas { display: block; }
+  /* Bedienleiste: zwei runde Symbole unten mittig */
+  #ui { position: fixed; left: 50%; bottom: 32px; transform: translateX(-50%); display: flex; gap: 8px; }
+  #ui button { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 0; background: none; border: 0; cursor: pointer; font: 400 13px/1 "Basel", "Helvetica Neue", Helvetica, Arial, sans-serif; color: #111; white-space: nowrap; transition: opacity 0.15s; }
+  #ui i { display: flex; align-items: center; justify-content: center; width: 52px; height: 52px; border-radius: 50%; border: 1px solid #111; transition: background 0.15s, border-color 0.15s, color 0.15s; }
+  #ui svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.3; fill: none; stroke-linecap: square; }
+  #ui button:hover i { border-color: #B23A3A; color: #B23A3A; }
+  #ui button:focus-visible { outline: none; }
+  #ui button:focus-visible i { outline: 2px solid #B23A3A; outline-offset: 3px; }
+  #ui button:disabled { opacity: 0.35; cursor: default; }
+  #ui button:disabled i { border-color: #111; color: #111; }
+  @media (prefers-reduced-motion: reduce) { #ui button { transition: none; } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="ui"><button id="neu" type="button" aria-label="Neu stapeln" title="Neu stapeln"><i><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M7 13V1.5M2.5 6L7 1.5 11.5 6"/></svg></i></button><button id="reset" type="button" aria-label="Zurücksetzen" title="Zurücksetzen"><i><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2.2 7a4.8 4.8 0 1 0 1.6-3.6"/><path d="M1.8 1.2v2.9h2.9"/></svg></i></button></div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+
+const N = 64, S = 1, OVER = 0.07, G = 44;
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.shadowMap.autoUpdate = false;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.1, 400);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.maxPolarAngle = Math.PI * 0.49;
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0xcfcfcb, 1.3));
+const sun = new THREE.DirectionalLight(0xffffff, 2.8);
+sun.position.set(-5, 15, 11);
+sun.castShadow = true;
+sun.shadow.mapSize.set(4096, 4096);
+sun.shadow.radius = 1;
+sun.shadow.bias = -0.0002;
+sun.shadow.normalBias = 0.006;
+Object.assign(sun.shadow.camera, { left: -16, right: 16, top: 16, bottom: -16, near: 1, far: 60 });
+scene.add(sun);
+
+// Boden: echt beleuchtet wie die Würfel, damit Schatten überall gleich dunkel sind. Farbe so gewählt, dass er RGB 230 ergibt
+const GROUND = 0xf2f2f2;
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: GROUND, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
+scene.add(ground);
+
+const cubeMat = new THREE.MeshStandardMaterial({ color: 0xf4f4f2, roughness: 0.92, metalness: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+const lineMat = new LineMaterial({ color: 0x2a2a2a, linewidth: 0.6, worldUnits: false });
+const setRes = () => lineMat.resolution.set(innerWidth * renderer.getPixelRatio(), innerHeight * renderer.getPixelRatio());
+setRes();
+
+// Ein Würfel: Körper plus 12 Kanten mit Überstand, alles lokal
+const boxGeo = new THREE.BoxGeometry(S, S, S);
+const edgePos = [];
+{
+  const h = S / 2, o = OVER;
+  for (const a of [-h, h]) for (const b of [-h, h]) {
+    edgePos.push(-h - o, a, b, h + o, a, b);
+    edgePos.push(a, -h - o, b, a, h + o, b);
+    edgePos.push(a, b, -h - o, a, b, h + o);
+  }
+}
+const edgeGeo = new LineSegmentsGeometry().setPositions(edgePos);
+const cubes = [];
+for (let i = 0; i < N; i++) {
+  const g = new THREE.Group();
+  const m = new THREE.Mesh(boxGeo, cubeMat); m.castShadow = true; m.receiveShadow = true;
+  g.add(m, new LineSegments2(edgeGeo, lineMat));
+  scene.add(g); cubes.push(g);
+}
+
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+function stack(seed) {
+  const r = rng(seed), occ = new Set(), cells = [];
+  const k = (x, y, z) => x + ',' + y + ',' + z;
+  const add = (x, y, z) => { occ.add(k(x, y, z)); cells.push([x, y, z]); };
+  add(0, 0, 0);
+  const dirs = [[1,0,0],[-1,0,0],[0,0,1],[0,0,-1],[0,1,0]];
+  while (cells.length < N) {
+    const cand = new Map();
+    for (const [x, y, z] of cells) for (const [dx, dy, dz] of dirs) {
+      const nx = x + dx, ny = y + dy, nz = z + dz, key = k(nx, ny, nz);
+      if (occ.has(key) || Math.abs(nx) > 3 || Math.abs(nz) > 3 || ny > 5 - Math.floor(Math.hypot(nx, nz) / 1.6)) continue;
+      if (ny > 0 && !occ.has(k(nx, ny - 1, nz))) continue;
+      let w = 1 + ny * 0.35;
+      if (dx !== 0 && r() < 0.5) w *= 0.6;
+      cand.set(key, [nx, ny, nz, w]);
+    }
+    const list = [...cand.values()], tot = list.reduce((a, c) => a + c[3], 0);
+    let p = r() * tot;
+    for (const c of list) { p -= c[3]; if (p <= 0) { add(c[0], c[1], c[2]); break; } }
+  }
+  let cx = 0, cz = 0;
+  for (const c of cells) { cx += c[0]; cz += c[2]; }
+  cx = Math.round(cx / N); cz = Math.round(cz / N);
+  return cells.map(([x, y, z]) => new THREE.Vector3((x - cx) * S, y * S + S / 2, (z - cz) * S));
+}
+
+// Anfangszustand
+let seed = 7, dirty = true, anim = null;
+// Start: geschlossener Würfel aus 4 × 4 × 4; erst nach dem ersten Neustapeln freie Formationen
+const block = () => cubes.map((c, i) => new THREE.Vector3((i % 4) - 1.5, Math.floor(i / 16) + 0.5, (Math.floor(i / 4) % 4) - 1.5));
+block().forEach((p, i) => cubes[i].position.copy(p));
+let isBlock = true;
+// Anfangsansicht: der Stapel füllt knapp die Hälfte der Breite und sitzt etwas unter der Mitte, oben bleibt Luft für den Flug
+let touched = false;
+function frame() {
+  const t = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), aspect = innerWidth / innerHeight;
+  const d = 1.12 * Math.max(2.9 / (0.45 * t * aspect), 3.2 / (0.42 * t));
+  controls.target.set(0, 2 + 0.13 * 2 * t * d, 0);
+  camera.position.copy(new THREE.Vector3(1, 0.62, 1.15).normalize().multiplyScalar(d)).add(controls.target);
+  controls.minDistance = d * 0.5; controls.maxDistance = d * 1.6;
+  controls.update();
+}
+frame();
+// Drehen nur um den festen Mittelpunkt: kein Verschieben
+controls.enablePan = false;
+controls.addEventListener('start', () => { touched = true; });
+renderer.shadowMap.needsUpdate = true;
+
+// Neu stapeln: ein Stoß von unten, dann reine Wurfparabel unter Schwerkraft, Landung, Nachwackeln.
+// Die Bahnen plant ein eigener Worker (planner.js) im Hintergrund, so dass sich keine Würfel im Flug überschneiden.
+const WOB = 0.5, LAND = 0.96, PER = 0.07;
+const AXES = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, -1)];
+const spinAngle = (j, ft) => { const u = Math.min(1, ft / (0.85 * j.T)); return j.A * u * u * (3 - 2 * u); };
+function finish(j) {
+  const { from, to } = j, T = j.T = j.land - j.s0;
+  j.v = new THREE.Vector3((to.x - from.x) / T, (to.y - from.y + 0.5 * G * T * T) / T, (to.z - from.z) / T);
+  j.A = Math.PI / 2 * j.quarters;
+}
+
+// Ab dem fünften Wurf fällt der Stapel im Schnitt in jedem zehnten Fall wieder in den geschlossenen Block
+let throws = 0, nextToBlock = false, gen = 0, latest = {}, lastInfo = '';
+let planner = null;
+try {
+  planner = new Worker(new URL('planner.js', location.href), { type: 'module' });
+  planner.onmessage = e => { const m = e.data; if (m.type === 'best' && m.gen === gen) latest[m.key] = m; };
+  planner.onerror = () => { planner = null; };
+} catch (err) { planner = null; }
+
+// Auftrag an den Planer: Startplätze aller Würfel, dazu die nächste freie Formation und der Weg in den Block
+function replan(startPos) {
+  const start = cubes.map(c => { const p = startPos ? startPos.get(c) : c.position; return [p.x, p.y, p.z]; });
+  nextToBlock = !isBlock && throws >= 4 && Math.random() < 0.1;
+  const plans = [];
+  const freeTargets = nextToBlock ? null : stack(++seed);
+  if (freeTargets) plans.push({ key: 'free', seed, targets: freeTargets.map(v => [v.x, v.y, v.z]) });
+  if (!isBlock) plans.push({ key: 'block', seed: ++seed, targets: block().map(v => [v.x, v.y, v.z]) });
+  gen++; latest = { start, freeTargets };
+  if (planner) planner.postMessage({ type: 'plan', gen, G, S, start, plans });
+}
+
+// Ersatz, falls der Planer (noch) nichts geliefert hat: einfache Bahnen ohne Prüfung
+function simplePlan(targets, start) {
+  const ts = targets.map(t => new THREE.Vector3(...t)).sort((a, b) => a.y - b.y);
+  const order = start.map((p, i) => i).sort((a, b) => start[a][1] - start[b][1]);
+  return ts.map((to, n) => ({ ci: order[n], from: start[order[n]], to: [to.x, to.y, to.z], s0: 0, land: LAND + to.y * PER + (n % 2) * 0.12, ax: 0, quarters: 0 }));
+}
+
+function launch(key) {
+  const res = latest[key];
+  const targets = key === 'block' ? block().map(v => [v.x, v.y, v.z]) : latest.freeTargets.map(v => [v.x, v.y, v.z]);
+  const list = res ? res.jobs : simplePlan(targets, latest.start);
+  lastInfo = res ? `Bahnen: ${res.tries} Versuche, ${res.best} Kontaktpaare` : 'Bahnen: einfacher Ersatzplan';
+  console.log(lastInfo);
+  // sofort starten, mit dem besten Plan, den der Planer bis jetzt geschickt hat
+  const r = Math.random;
+  const jobs = list.map(s => {
+    const j = { c: cubes[s.ci], from: new THREE.Vector3(...s.from), to: new THREE.Vector3(...s.to), s0: s.s0, land: s.land, axis: AXES[s.ax], quarters: s.quarters,
+      wobAxis: new THREE.Vector3(r() - 0.5, 0, r() - 0.5).normalize(), wobAmp: 0.05 + r() * 0.05 };
+    finish(j); return j;
+  });
+  const landEnd = Math.max(...jobs.map(j => j.land));
+  anim = { t0: performance.now(), jobs, landEnd, end: landEnd + WOB, ready: false };
+  // Den nächsten Flug schon jetzt planen lassen: die Landeplätze dieses Flugs sind seine Startplätze
+  replan(new Map(jobs.map(j => [j.c, j.to])));
+  btn.disabled = resetBtn.disabled = true;
+  renderer.shadowMap.autoUpdate = true;
+}
+
+const q = new THREE.Quaternion();
+function step(now) {
+  const t = (now - anim.t0) / 1000;
+  // Sobald alle gelandet sind, darf neu gewürfelt werden, auch wenn sie noch nachwackeln
+  if (!anim.ready && t >= anim.landEnd) { anim.ready = true; btn.disabled = false; resetBtn.disabled = isBlock; }
+  for (const j of anim.jobs) {
+    const { c, from, to, v, s0, land } = j;
+    if (t < s0) continue;
+    if (t < land) {
+      const ft = t - s0;
+      c.position.set(from.x + v.x * ft, from.y + v.y * ft - 0.5 * G * ft * ft, from.z + v.z * ft);
+      c.quaternion.setFromAxisAngle(j.axis, spinAngle(j, ft));
+    } else {
+      const wt = t - land, d = Math.exp(-wt * 9);
+      c.position.copy(to);
+      if (wt < WOB) {
+        c.position.y += Math.abs(Math.sin(wt * 24)) * 0.06 * d;
+        q.setFromAxisAngle(j.wobAxis, Math.sin(wt * 34) * j.wobAmp * d);
+        c.quaternion.copy(q);
+      } else c.quaternion.identity();
+    }
+  }
+  if (t >= anim.end) {
+    for (const j of anim.jobs) { j.c.position.copy(j.to); j.c.quaternion.identity(); }
+    anim = null; btn.disabled = false; resetBtn.disabled = isBlock;
+    renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;
+  }
+}
+
+const btn = document.getElementById('neu'), resetBtn = document.getElementById('reset');
+resetBtn.disabled = true;
+function jump(targets) {
+  targets.forEach((p, i) => { cubes[i].position.copy(p); cubes[i].quaternion.identity(); });
+  renderer.shadowMap.needsUpdate = true; dirty = true; replan();
+  btn.disabled = false; resetBtn.disabled = isBlock;
+}
+// Läuft noch das Nachwackeln, wird es beendet und die Würfel stehen sofort gerade
+function settle() {
+  if (!anim) return true;
+  if (!anim.ready) return false;
+  for (const j of anim.jobs) { j.c.position.copy(j.to); j.c.quaternion.identity(); }
+  anim = null; return true;
+}
+btn.onclick = () => {
+  if (!settle()) return;
+  throws++;
+  const key = nextToBlock ? 'block' : 'free', free = latest.freeTargets;
+  isBlock = nextToBlock;
+  if (reduced) return jump(isBlock ? block() : free);
+  launch(key);
+};
+// Zurücksetzen: die Würfel fliegen zurück in den geschlossenen Block
+resetBtn.onclick = () => {
+  if (isBlock || !settle()) return;
+  isBlock = true; throws = 0;
+  if (reduced) return jump(block());
+  launch('block');
+};
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight); setRes(); if (!touched) frame(); dirty = true;
+});
+replan();
+renderer.setAnimationLoop(now => {
+  const moved = controls.update();
+  if (anim) step(now);
+  if (moved || dirty || anim || renderer.shadowMap.needsUpdate) { renderer.render(scene, camera); dirty = false; }
+});
+</script>
+</body>
+</html>
