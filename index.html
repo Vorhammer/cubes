@@ -11,10 +11,11 @@
   canvas { display: block; }
   /* Bedienleiste: zwei runde Symbole unten mittig */
   #ui { position: fixed; left: 50%; bottom: 32px; transform: translateX(-50%); display: flex; gap: 8px; }
-  #ui button { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 0; background: none; border: 0; cursor: pointer; font: 400 13px/1 "Basel", "Helvetica Neue", Helvetica, Arial, sans-serif; color: #111; white-space: nowrap; transition: opacity 0.15s; }
+  #ui button { -webkit-tap-highlight-color: transparent; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 0; background: none; border: 0; cursor: pointer; font: 400 13px/1 "Basel", "Helvetica Neue", Helvetica, Arial, sans-serif; color: #111; white-space: nowrap; transition: opacity 0.15s; }
   #ui i { display: flex; align-items: center; justify-content: center; width: 52px; height: 52px; border-radius: 50%; border: 1px solid #111; transition: background 0.15s, border-color 0.15s, color 0.15s; }
   #ui svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.3; fill: none; stroke-linecap: square; }
-  #ui button:hover i { border-color: #B23A3A; color: #B23A3A; }
+  /* Rot nur beim Überfahren mit der Maus; auf dem Handy bliebe es nach dem Tippen sonst hängen */
+  @media (hover: hover) { #ui button:hover i { border-color: #B23A3A; color: #B23A3A; } }
   #ui button:focus-visible { outline: none; }
   #ui button:focus-visible i { outline: 2px solid #B23A3A; outline-offset: 3px; }
   #ui button:disabled { opacity: 0.35; cursor: default; }
